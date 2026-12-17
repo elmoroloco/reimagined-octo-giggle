@@ -1,9 +1,12 @@
-name: Publicar Web Pública (GitHub Pages)
+name: 🌐 Publicar Web Pública (GitHub Pages)
 
 on:
+  workflow_dispatch:
   push:
     branches: [ main, master ]
-  workflow_dispatch:
+    paths:
+      - 'web/**'
+      - '.github/workflows/deploy-pages.yml'
 
 permissions:
   contents: read
@@ -15,7 +18,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  deploy-web:
+    name: Desplegar Web en GitHub Pages
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
