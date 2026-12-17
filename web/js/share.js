@@ -172,8 +172,16 @@
     stopLocalCapture(true);
   };
 
+  function syncNativeRoomCode(code) {
+    if (hasNativeAndroidBridge() && typeof global.AndroidBridge.setRoomCode === 'function') {
+      try {
+        global.AndroidBridge.setRoomCode(code || '', clientId);
+      } catch (_) {}
+    }
+  }
+
   async function startLocalCapture() {
-    // 1. Dentro de la APK nativa de Android: usar MediaProjection nativo
+    // 1. Dentro de la APK nativa de Android: usar MediaProjection nativo (sigue en segundo plano al minimizar)
     if (hasNativeAndroidBridge()) {
       if (!nativeCanvas) {
         nativeCanvas = document.createElement('canvas');
@@ -184,7 +192,11 @@
         nativeCtx.fillRect(0, 0, nativeCanvas.width, nativeCanvas.height);
       }
       isAndroidNativeCapturing = true;
-      global.AndroidBridge.startScreenCapture();
+      if (typeof global.AndroidBridge.startScreenCaptureWithRoom === 'function') {
+        global.AndroidBridge.startScreenCaptureWithRoom(roomCode || '', clientId);
+      } else {
+        global.AndroidBridge.startScreenCapture();
+      }
       localStream = nativeCanvas.captureStream(12);
       if (callbacks.onLocalStream) callbacks.onLocalStream(localStream);
       sendStreamToConnectedPeer();
@@ -303,6 +315,8 @@
 
   function startCloudFramePush() {
     stopCloudFramePush();
+    // Si la APK nativa está transmitiendo desde ScreenCaptureService en segundo plano, no duplicar tráfico desde JS
+    if (isAndroidNativeCapturing) return;
     if (transportMode !== 'cloud' || !mqttClient || !localStream) return;
     cloudPushTimer = setInterval(() => {
       if (transportMode !== 'cloud' || !mqttClient || !mqttClient.connected || !localStream) return;
@@ -366,6 +380,7 @@
   async function connectCloudApi(code) {
     cloudTopic = await deriveRoomTopic(code);
     cloudPeerConnected = false;
+    syncNativeRoomCode(code);
 
     let connectedClient = null;
     let lastErr = null;
@@ -611,6 +626,7 @@
 
   function disconnectRoom() {
     stopCloudFramePush();
+    syncNativeRoomCode('');
     if (mqttClient) {
       try {
         if (mqttClient.connected && roomCode) {
