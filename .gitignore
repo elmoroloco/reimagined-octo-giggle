@@ -1,0 +1,15 @@
+# Secretos locales (NO subir a repositorios públicos de GitHub)
+web/js/local-config.js
+dist-web-publica/
+.env
+__pycache__/
+*.pyc
+
+# Compilación Android
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/app/src/main/assets/www/
+*.iml
+.DS_Store

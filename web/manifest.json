@@ -1,0 +1,18 @@
+{
+  "name": "TutorIA Pantalla & Pestaña",
+  "short_name": "TutorIA",
+  "description": "Lee tu pestaña actual, comparte pantalla bidireccional sin admin y aprende a resolver preguntas paso a paso con IA.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0b1020",
+  "theme_color": "#6366f1",
+  "icons": [
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

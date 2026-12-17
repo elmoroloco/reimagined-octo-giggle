@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0b1020" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <title>TutorIA — Lector de Pestaña &amp; Pantalla Bidireccional</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+  <!-- PeerJS (API WebRTC Cloud) y MQTT.js (API Cloud WSS para redes distintas / 4G) -->
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" defer></script>
+  <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js" defer></script>
+</head>
+<body>
+  <!-- Barra Superior -->
+  <header class="topbar">
+    <div class="brand">
+      <img src="./icons/icon.svg" alt="TutorIA" class="brand-logo" />
+      <div>
+        <h1>TutorIA <span class="badge-pill">Kilo Free</span></h1>
+        <p class="subtitle" id="deviceRoleSubtitle">Web PC &amp; APK Pantalla • Sin permisos de admin</p>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <div class="connection-pill" id="connectionBadge" title="Estado de sala API Cloud / WebRTC">
+        <span class="dot offline" id="connectionDot"></span>
+        <span id="connectionText">Sin sala activa</span>
+      </div>
+      <button class="btn btn-ghost btn-sm" id="btnOpenShareModal" title="Conectar PC y APK para compartir pantalla en ambos sentidos">
+        📡 Conectar PC ↔ APK
+      </button>
+      <button class="btn btn-ghost btn-sm" id="btnInstallPwa" style="display:none;" title="Instalar como App sin permisos de admin">
+        📲 Instalar App
+      </button>
+      <button class="btn btn-icon" id="btnOpenSettings" title="Configuración de IA (Kilo Code)">
+        ⚙️
+      </button>
+    </div>
+  </header>
+
+  <!-- Navegación móvil (visible en APK / pantallas pequeñas) -->
+  <nav class="mobile-tabs" id="mobileTabs">
+    <button class="mobile-tab active" data-tab="screenPanel">📺 Pantalla / Pestaña</button>
+    <button class="mobile-tab" data-tab="tutorPanel">🧠 Tutor IA <span class="tab-dot" id="tutorUnreadDot" style="display:none;"></span></button>
+  </nav>
+
+  <!-- Contenedor Principal Dividido -->
+  <main class="workspace" id="workspace">
+    <!-- PANEL IZQUIERDO: Captura de Pestaña / Pantalla Remota -->
+    <section class="panel screen-panel active-mobile" id="screenPanel">
+      <div class="panel-header">
+        <div class="source-tabs">
+          <button class="source-btn active" id="btnViewLocal" data-view="local">🖥️ Mi Pestaña / Pantalla</button>
+          <button class="source-btn" id="btnViewRemote" data-view="remote">📡 Pantalla Recibida <span class="live-tag" id="remoteLiveTag" style="display:none;">EN VIVO</span></button>
+        </div>
+        <div class="screen-tools">
+          <button class="btn btn-xs btn-ghost" id="btnToggleCrop" title="Seleccionar solo una pregunta o zona de la pantalla">✂️ Zona</button>
+          <button class="btn btn-xs btn-ghost" id="btnPasteUpload" title="Subir o pegar captura (Ctrl+V) si el navegador restringe captura">🖼️ Subir/Pegar</button>
+          <button class="btn btn-xs btn-ghost" id="btnFullscreenScreen" title="Ver pantalla a tamaño completo">⛶</button>
+          <input type="file" id="fileImageInput" accept="image/*" style="display:none;" />
+        </div>
+      </div>
+
+      <!-- Visor de Vídeo / Imagen con herramienta de recorte -->
+      <div class="viewport-wrapper" id="viewportWrapper">
+        <!-- Estado vacío inicial -->
+        <div class="empty-viewport" id="emptyViewport">
+          <div class="empty-icon">🖥️✨</div>
+          <h2>Lee tu pestaña actual o comparte pantalla sin Admin</h2>
+          <p>
+            Elige cualquier pestaña del navegador (ejercicios, apuntes, PDFs, tests o vídeos) usando la captura estándar web — <strong>no requiere instalar programas ni permisos de administrador en el PC</strong>.
+          </p>
+          <div class="empty-actions">
+            <button class="btn btn-primary btn-lg" id="btnStartCaptureHero">
+              🎯 Seleccionar Pestaña / Pantalla
+            </button>
+            <button class="btn btn-secondary btn-lg" id="btnJoinRoomHero">
+              📡 Ver o Compartir con otro Dispositivo (PC ↔ APK)
+            </button>
+          </div>
+          <p class="hint-small">
+            💡 También puedes pulsar <kbd>Ctrl</kbd>+<kbd>V</kbd> para pegar cualquier captura o tocar <strong>🖼️ Subir/Pegar</strong>.
+          </p>
+        </div>
+
+        <!-- Vídeo Local (pestaña capturada en este dispositivo) -->
+        <video id="localVideo" autoplay playsinline muted style="display:none;"></video>
+
+        <!-- Vídeo Remoto (pantalla recibida del otro dispositivo PC o APK) -->
+        <video id="remoteVideo" autoplay playsinline style="display:none;"></video>
+
+        <!-- Imagen fija (cuando se pega/sube imagen o llega fotograma LAN/remoto) -->
+        <img id="staticPreview" alt="Vista previa capturada" style="display:none;" />
+
+        <!-- Capa interactiva para recortar una pregunta concreta -->
+        <div class="crop-overlay" id="cropOverlay" style="display:none;">
+          <div class="crop-hint">Arrastra para enmarcar la pregunta que quieres resolver</div>
+          <div class="crop-box" id="cropBox" style="display:none;"></div>
+        </div>
+      </div>
+
+      <!-- Barra de Acción Rápida de Captura e IA -->
+      <div class="capture-action-bar">
+        <div class="capture-left-controls">
+          <button class="btn btn-secondary" id="btnCaptureToggle">
+            🎯 Elegir Pestaña
+          </button>
+          <label class="auto-toggle" title="Analiza automáticamente cada cierto tiempo si cambia la pantalla">
+            <input type="checkbox" id="chkAutoAnalyze" />
+            <span>Auto (20s)</span>
+          </label>
+        </div>
+
+        <div class="tutor-mode-group" role="group" aria-label="Modo de ayuda de IA">
+          <select id="selectTutorMode" class="input-select mode-select" title="Cómo quieres que te ayude el tutor">
+            <option value="teach" selected>🎓 Explicar + Enseñar a resolver</option>
+            <option value="hint">💡 Dar solo pistas (sin spoiler)</option>
+            <option value="summary">📖 Resumir y explicar conceptos</option>
+            <option value="check">✅ Corregir mi respuesta en pantalla</option>
+          </select>
+          <button class="btn btn-accent btn-analyze" id="btnAnalyzeNow">
+            ✨ Leer con IA y Explicar
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- PANEL DERECHO: Tutor IA Paso a Paso -->
+    <section class="panel tutor-panel" id="tutorPanel">
+      <div class="panel-header tutor-header">
+        <div class="tutor-title-row">
+          <span class="tutor-avatar">🧠</span>
+          <div>
+            <h3>Tutor IA Paso a Paso</h3>
+            <span class="model-status" id="activeModelLabel">Modelo: kilo-auto/free</span>
+          </div>
+        </div>
+        <div class="tutor-header-btns">
+          <button class="btn btn-xs btn-ghost" id="btnSyncTutorToPeer" title="Enviar esta explicación a la otra pantalla conectada" style="display:none;">
+            📲 Enviar a otra pantalla
+          </button>
+          <button class="btn btn-xs btn-ghost" id="btnClearChat" title="Limpiar conversación">
+            🗑️ Limpiar
+          </button>
+        </div>
+      </div>
+
+      <!-- Miniatura de la última captura enviada a la IA -->
+      <div class="snapshot-strip" id="snapshotStrip" style="display:none;">
+        <img id="lastSnapshotThumb" alt="Captura analizada" />
+        <div class="snapshot-meta">
+          <strong id="snapshotSourceLabel">Pestaña capturada</strong>
+          <span id="snapshotTimeLabel">Recién analizada</span>
+        </div>
+        <button class="btn btn-xs btn-ghost" id="btnReanalyzeHint" title="Pedir otro ejemplo parecido para practicar">
+          🔁 Ejercicio similar
+        </button>
+      </div>
+
+      <!-- Flujo de Mensajes y Explicaciones Paso a Paso -->
+      <div class="chat-stream" id="chatStream">
+        <div class="welcome-card">
+          <h4>👋 ¡Hola! Soy tu Tutor IA de Pantalla</h4>
+          <p>Así funciona en 3 pasos sencillos:</p>
+          <ol>
+            <li><strong>Selecciona tu pestaña</strong> (o recibe la pantalla compartida desde tu PC o móvil APK).</li>
+            <li>Pulsa <strong>✨ Leer con IA y Explicar</strong> (puedes recortar una pregunta concreta con <strong>✂️ Zona</strong>).</li>
+            <li>Te explicaré el tema de forma clara y, <strong>si hay preguntas o problemas, te enseñaré a resolverlos paso a paso</strong> para que aprendas el método.</li>
+          </ol>
+          <div class="quick-chips">
+            <button class="chip" data-quick="Explícame paso a paso cómo resolver las preguntas de la pantalla y por qué.">📐 Resolver paso a paso</button>
+            <button class="chip" data-quick="Dame solo una pista inicial para pensarlo yo antes de ver la solución.">💡 Dame primero una pista</button>
+            <button class="chip" data-quick="Hazme un resumen fácil con puntos clave de lo que aparece en esta pestaña.">📝 Resumen fácil</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Entrada de preguntas de seguimiento al tutor -->
+      <form class="chat-input-bar" id="chatForm">
+        <input
+          type="text"
+          id="chatInput"
+          placeholder="Pregúntale una duda al tutor (ej. «¿Por qué aplicaste esa fórmula en el paso 2?»)..."
+          autocomplete="off"
+        />
+        <button type="submit" class="btn btn-primary" id="btnSendChat">Enviar</button>
+      </form>
+    </section>
+  </main>
+
+  <!-- MODAL: Compartir Pantalla Bidireccional (PC <-> APK sin permisos de admin) -->
+  <div class="modal-backdrop" id="shareModal" style="display:none;">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>📡 Compartir Pantalla Bidireccional (PC ↔ APK)</h3>
+        <button class="btn btn-icon btn-close-modal" data-close="shareModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-desc">
+          Conexión por <strong>Internet mediante API en la nube</strong> (no requiere estar en la misma red Wi-Fi ni permisos de administrador: el PC puede estar en Wi-Fi y la APK en 4G/5G). Ambos dispositivos pueden <strong>enviar o ver la pantalla</strong> y sincronizar el Tutor IA.
+        </p>
+
+        <div class="transport-switch">
+          <button class="transport-btn active" id="btnModeCloud" data-transport="cloud">☁️ API Cloud Cifrada (Recomendado • 4G / Redes distintas)</button>
+          <button class="transport-btn" id="btnModeWebRTC" data-transport="webrtc">🌐 API WebRTC Vídeo Fluido (PeerJS Cloud + STUN)</button>
+        </div>
+
+        <div class="share-grid">
+          <!-- Crear Sala / Mostrar Código y QR -->
+          <div class="share-box">
+            <h4>1️⃣ Este dispositivo crea sala</h4>
+            <div class="room-code-display" id="myRoomCode">--------</div>
+            <div class="qr-container" id="qrContainer"></div>
+            <div class="share-box-actions">
+              <button class="btn btn-primary btn-sm" id="btnCreateRoom">🔑 Generar Sala + QR</button>
+              <button class="btn btn-ghost btn-sm" id="btnCopyRoomLink">📋 Copiar código</button>
+            </div>
+            <small class="hint-small" id="cloudModeHint"></small>
+          </div>
+
+          <!-- Unirse a Sala del otro dispositivo -->
+          <div class="share-box">
+            <h4>2️⃣ O únete al otro dispositivo</h4>
+            <label class="field-label" for="inputJoinCode">Código de sala (8 caracteres) del otro dispositivo:</label>
+            <div class="join-row">
+              <input type="text" id="inputJoinCode" maxlength="12" placeholder="Ej: A7K9P2X4" class="input-text code-input" />
+              <button class="btn btn-accent" id="btnJoinRoom">Conectar</button>
+            </div>
+
+            <div class="bidirectional-controls">
+              <h5>Acciones en la sala conectada:</h5>
+              <button class="btn btn-secondary btn-block" id="btnSendMyScreenToPeer">
+                📤 Enviar MI pestaña/pantalla al otro dispositivo
+              </button>
+              <button class="btn btn-ghost btn-block" id="btnRequestPeerCapture">
+                📸 Pedir captura de la otra pantalla y analizar con IA
+              </button>
+              <button class="btn btn-ghost btn-block" id="btnSyncApiKeyToPeer">
+                🔐 Pasar mi clave de Kilo Code al APK conectado
+              </button>
+              <button class="btn btn-danger-ghost btn-block" id="btnDisconnectRoom" style="display:none;">
+                🔌 Desconectar sala
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Configuración de Kilo Code & Modelos Gratuitos -->
+  <div class="modal-backdrop" id="settingsModal" style="display:none;">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>⚙️ Configuración de IA — Kilo Code (Modelos Gratuitos)</h3>
+        <button class="btn btn-icon btn-close-modal" data-close="settingsModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label class="field-label" for="inputApiKey">Token / API Key de Kilo Code</label>
+          <div class="input-row">
+            <input type="password" id="inputApiKey" class="input-text" placeholder="eyJhbGciOiJIUzI1NiIs..." />
+            <button type="button" class="btn btn-ghost btn-sm" id="btnToggleShowKey">👁️</button>
+          </div>
+          <small class="hint-small">Se guarda localmente en tu dispositivo (nunca se sube a repositorios públicos).</small>
+        </div>
+
+        <div class="form-group">
+          <label class="field-label" for="selectFreeModel">Modelo Gratuito de Kilo Code</label>
+          <div class="input-row">
+            <select id="selectFreeModel" class="input-select"></select>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnRefreshModels">🔄 Cargar gratuitos</button>
+          </div>
+          <small class="hint-small" id="modelCapabilitiesHint">
+            Si eliges un modelo con Visión (👁️), analiza la imagen directa. Si es de solo texto, usa OCR automático en español/inglés.
+          </small>
+        </div>
+
+        <div class="form-group">
+          <label class="field-label" for="inputBaseUrl">Endpoint Gateway (Kilo OpenAI-compatible)</label>
+          <input type="text" id="inputBaseUrl" class="input-text" value="https://api.kilo.ai/api/openrouter" />
+        </div>
+
+        <div class="form-group checkbox-row">
+          <label>
+            <input type="checkbox" id="chkForceOcr" />
+            <span>Extraer también texto con OCR local (útil para letra muy pequeña o modelos gratuitos sin visión)</span>
+          </label>
+        </div>
+
+        <div class="modal-footer">
+          <button class="btn btn-ghost" id="btnTestAiConnection">🧪 Probar conexión</button>
+          <button class="btn btn-primary" id="btnSaveSettings">💾 Guardar</button>
+        </div>
+        <div class="settings-status" id="settingsStatus"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Notificaciones flotantes -->
+  <div class="toast-container" id="toastContainer"></div>
+
+  <!-- Scripts de la aplicación -->
+  <script src="./js/local-config.js" onerror="window.LOCAL_TUTOR_CONFIG=null"></script>
+  <script src="./js/qrcode-mini.js"></script>
+  <script src="./js/ai.js"></script>
+  <script src="./js/share.js"></script>
+  <script src="./js/app.js"></script>
+</body>
+</html>
